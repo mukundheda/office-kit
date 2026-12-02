@@ -60,7 +60,7 @@
   #sheet tr.f.screen td.kind { color:#2E8A12; font-weight:600; } #sheet tr.f.database td.kind { color:#1565A8; font-weight:600; }
   #sheet td.res { font-weight:700; }
   #sheet tr.f.screen td.res { color:#2E8A12; } #sheet tr.f.database td.res { color:#1565A8; }
-  #sheet tr.f.fail td.res, #sheet tr.f.blocked td.res { color:var(--fail); }
+  #sheet tr.f.fail td.res { color:var(--fail); } #sheet tr.f.blocked td.res { color:#B7791F; }
   #sheet tr.now.screen td { background:#EEF6EA; } #sheet tr.now.database td { background:#E8F1F9; }
   #sheet tr.sum td { border-top:2px solid #1F1F1F; font-weight:700; color:#B0B0B0; }
   #sheet tr.sum.f td { color:#1F1F1F; }
@@ -248,14 +248,15 @@
     sh.querySelector("col.c4").style.width = lerp(5.4, 7.5, lf) + "em"; sh.querySelector("col.c5").style.width = lerp(5.4, 7.5, lf) + "em";
     sh.querySelector("col.c1").style.width = "2.2em"; sh.querySelector("col.c3").style.width = "6.2em";
     f.rows.forEach((r, j) => {
-      const e = rowEls[j], c = TL.checks[j], filled = r[0] !== "pending";
+      const e = rowEls[j], c = TL.checks[j], filled = r[0] !== "pending" && r[0] !== "not_rerun";
       e.className = c.kind + (filled ? " f " + r[0] : "") + (r[2] || (filled && r[1] < .35) ? " now" : "");
       e.lastChild.textContent = X.result_names[r[0]] || r[0];
     });
-    if (f.summary) { sumEl.className = "sum f"; const s = X.summary; const td = sumEl.children;
+    if (f.summary) { sumEl.className = "sum f"; const s = f.summary === 2 ? X.rerun_summary : X.summary; const td = sumEl.children;
+      const state = f.summary === 2 ? X.rerun_summary_state : X.summary_state;
       td[1].textContent = s[0]; td[2].textContent = s[1]; td[3].textContent = s[2]; td[4].textContent = s[3];
-      const bg = lf > 0 ? (X.summary_pass ? "#EEF6EA" : "#FBEAEA") : ""; Array.from(td).forEach(c => c.style.background = bg);
-    } else { sumEl.className = "sum"; }
+      const bg = lf > 0 ? ({ pass: "#EEF6EA", fail: "#FBEAEA", blocked: "#FDF3E1", none: "#F3F3F3" }[state] || "") : ""; Array.from(td).forEach(c => c.style.background = bg);
+    } else { sumEl.className = "sum"; Array.from(sumEl.children).forEach((c, k) => { c.textContent = k === 1 ? "Summary" : ""; c.style.background = ""; }); }
     $("hint").style.opacity = 1 - lf;
     // the real sheet, when the settings point at it: live from the recording, or a screenshot at the end
     const barH = sh.querySelector(".bar").offsetHeight;

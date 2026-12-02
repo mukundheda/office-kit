@@ -54,5 +54,6 @@ Read and follow this: <full path to continuations/<name>.md>
 
 ## 4. If you are a lane
 
-Also write one line into your `report.md` (see the main-and-lanes skill): `WAITING saved, continuation at
-<path>`. Main then knows the lane stopped and where to restart it.
+Also write `saved` into your `status.txt` and the continuation's path into `questions.md` (see the
+main-and-lanes skill). Main then knows the lane stopped and where to restart it; `report.md` stays for the
+one final report.

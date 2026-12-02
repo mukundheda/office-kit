@@ -2,14 +2,16 @@
 
 Usage (from the skill, one command per moment):
     python run_log.py <log file> start --ticket "ITEM-123" --title "Sales page totals match"
-    python run_log.py <log file> stage-start "Read ticket"
-    python run_log.py <log file> stage-end "Read ticket"
+    python run_log.py <log file> stage-start "Ticket in"
+    python run_log.py <log file> stage-end "Ticket in"
     python run_log.py <log file> approved
     python run_log.py <log file> check --id 1 --title "Region filter total" --kind screen --result pass
     python run_log.py <log file> end
     python run_log.py <log file> summary        (prints stage and check times)
 
-Every line carries "t", seconds since the run started, plus "at", the wall clock time.
+Stage names are the six in the qa-run skill: Ticket in, Read with SOP, Agree tests, Run checks, Write report,
+Show result. One stage at a time, each once. Check ids are unique within a run (a check run again gets a
+new id, such as 3b). Every line carries "t", seconds since the run started, plus "at", the wall clock time.
 A check's "seconds" is the time since the previous check or stage start, so the video knows how long
 each check took. Kinds: "screen" (Power BI in the browser) or "database" (read-only query).
 """
@@ -57,11 +59,17 @@ def append(path, event, now=None, **fields):
         started = datetime.datetime.fromisoformat(rows[0]["at"])
         t = round((now - started).total_seconds(), 2)
     open_stages = _open_stages(rows)
-    if event == "stage-start" and fields["stage"] in open_stages:
-        raise SystemExit("stage already running: %s" % fields["stage"])
+    if event == "stage-start":
+        if open_stages:
+            raise SystemExit("stage still running: %s; end it first" % open_stages[0])
+        if any(r["event"] == "stage-start" and r["stage"] == fields["stage"] for r in rows):
+            raise SystemExit("stage already ran in this run: %s" % fields["stage"])
     if event == "stage-end" and fields["stage"] not in open_stages:
         raise SystemExit("stage was never started: %s" % fields["stage"])
     if event == "check":
+        if any(r["event"] == "check" and str(r["id"]) == str(fields["id"]) for r in rows):
+            raise SystemExit("check id %s is already in this run; give a check run again a new id, e.g. %sb"
+                             % (fields["id"], fields["id"]))
         if fields["kind"] not in KINDS:
             raise SystemExit("kind must be one of %s" % ", ".join(KINDS))
         if fields["result"] not in RESULTS:
@@ -70,7 +78,7 @@ def append(path, event, now=None, **fields):
         fields["seconds"] = round(t - (prev[-1] if prev else 0.0), 2)
     if event == "end" and open_stages:
         raise SystemExit("stages still running: %s" % ", ".join(open_stages))
-    row = {"event": event, "t": t, "at": now.isoformat(timespec="seconds")}
+    row = {"event": event, "t": t, "at": now.isoformat(timespec="milliseconds")}
     row.update(fields)
     with pathlib.Path(path).open("a", encoding="utf-8") as f:
         f.write(json.dumps(row) + "\n")
@@ -108,6 +116,8 @@ def summary(rows):
 
 
 def main(argv=None):
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("log")
     sub = p.add_subparsers(dest="cmd", required=True)

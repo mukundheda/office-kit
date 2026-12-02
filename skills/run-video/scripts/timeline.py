@@ -18,6 +18,10 @@ REQUIRED = ("recording", "run_log")
 KINDS = ("screen", "database")
 RESULTS = ("pass", "fail", "blocked")
 
+# The six stages the qa-run skill logs, by their exact names, and what each pill says.
+QA_STAGES = [("Ticket in", "Ticket in"), ("Read with SOP", "Read with SOP"), ("Agree tests", "Agree tests"),
+             ("Run checks", "Run tests"), ("Write report", "Write report"), ("Show result", "Show result")]
+
 DEFAULTS = {
     "recording": None,
     "run_log": None,
@@ -28,7 +32,7 @@ DEFAULTS = {
     "source_fps": 15,
     "title": "Claude ran one QA ticket from start to finish",
     "ticket": {"from": "Ticket {ticket}", "title": None, "items": None},
-    "stages": None,
+    "stages": [{"log": log, "label": label} for log, label in QA_STAGES],
     "captions": {},
     "checks": {},
     "regions": {},
@@ -46,16 +50,17 @@ DEFAULTS = {
         "app_name": "Excel",
         "columns": ["#", "Test case", "Kind", "Expected", "Result"],
         "kind_names": {"screen": "Screen", "database": "Database"},
-        "result_names": {"pass": "PASS", "fail": "FAIL", "blocked": "BLOCKED", "pending": "Pending"},
+        "result_names": {"pass": "PASS", "fail": "FAIL", "blocked": "BLOCKED", "pending": "Pending",
+                         "none": "NO CHECKS", "not_rerun": "Not rerun"},
         "findings": "",
         "hint_run": "Filling in as each check finishes",
         "region": None,
         "screenshot": None,
     },
     "rerun": {
-        "enabled": True,
+        "log": None,
         "text": "Rerun after a fix",
-        "subtext": "same ticket, same {checks} checks, no extra work",
+        "subtext": "same ticket, {checks} checks again, {time}",
     },
     "logo": None,
     "colors": {
@@ -167,6 +172,9 @@ def check_settings(raw):
             raise RunVideoError("checks.%s must be an object like {\"expected\": \"244\"}" % cid)
     if not isinstance(s["safety"], list):
         raise RunVideoError("safety must be a list of short lines")
+    if "enabled" in s["rerun"]:
+        raise RunVideoError("rerun.enabled is no longer used: the rerun beat appears when rerun.log points at "
+                            "the run log of the rerun")
     labels = s["closing"]["labels"]
     if not (isinstance(labels, list) and len(labels) == 3):
         raise RunVideoError("closing.labels must be three words: by hand, with Claude, checks passed")
@@ -189,6 +197,8 @@ def load_settings(path):
             s[key] = str((base / s[key]).resolve())
     if s["excel"]["screenshot"]:
         s["excel"]["screenshot"] = str((base / s["excel"]["screenshot"]).resolve())
+    if s["rerun"]["log"]:
+        s["rerun"]["log"] = str((base / s["rerun"]["log"]).resolve())
     return s
 
 
@@ -217,7 +227,7 @@ def parse_run(rows):
         raise RunVideoError("line 1 of the run log is %r, but a run log must begin with a start line"
                             % (first or "not an event"))
     run = {"ticket": str(rows[0].get("ticket") or ""), "title": str(rows[0].get("title") or ""),
-           "stages": [], "checks": [], "approved": None, "end": None}
+           "stages": [], "checks": [], "approved": None, "end": None, "notes": []}
     open_stage = None
     last_t = 0.0
     seen_ids = set()
@@ -275,7 +285,15 @@ def parse_run(rows):
         else:
             raise RunVideoError("run log line %d has an unknown event %r" % (n, ev))
     if run["end"] is None:
-        raise RunVideoError("the run log has no end line, so the run did not finish")
+        # the run stopped early: show what ran, up to the last moment in the log
+        run["end"] = last_t
+        if open_stage is not None:
+            run["stages"].append({"log": open_stage[0], "start": open_stage[1], "end": last_t})
+            run["notes"].append("the run log has no end line: stage %r is cut off at %s, where the log stops"
+                                % (open_stage[0], fmt_clock(last_t)))
+        else:
+            run["notes"].append("the run log has no end line: the video ends at %s, where the log stops"
+                                % fmt_clock(last_t))
     if not run["stages"]:
         raise RunVideoError("the run log has no stages")
     if run["end"] <= 0:
@@ -438,21 +456,46 @@ def _mid_check(checks):
     return c["begin"] + 0.6 * (c["t"] - c["begin"])
 
 
-def build(rows, settings, rec_size=(1920, 1080)):
-    """Everything the renderer needs, frame by frame. `rows` are the run log lines."""
+def verdict(results):
+    """One word for a set of check results: a fail beats a blocked check, a blocked check beats a pass,
+    and no checks at all is never a pass."""
+    results = list(results)
+    if not results:
+        return "none"
+    if "fail" in results:
+        return "fail"
+    if "blocked" in results:
+        return "blocked"
+    return "pass"
+
+
+def _summary_cells(checks, seconds, findings, names):
+    n = len(checks)
+    passed = sum(1 for c in checks if c["result"] == "pass")
+    v = verdict(c["result"] for c in checks)
+    first = "%d of %d passed" % (passed, n) if n else "No checks ran"
+    return [first, fmt_long(seconds), findings, names.get(v, v.upper())], v
+
+
+def build(rows, settings, rec_size=(1920, 1080), rerun_rows=None):
+    """Everything the renderer needs, frame by frame. `rows` are the run log lines; `rerun_rows` are the
+    lines of the rerun's log, when there is one (the rerun beat appears only then)."""
     s = settings
     p = s["pacing"]
     run = parse_run(rows)
+    notes = list(run["notes"])
     log_names = [st["log"] for st in run["stages"]]
     by_log = {st["log"]: st for st in run["stages"]}
     cfg_stages = s["stages"] or [{"log": n} for n in log_names]
-    for st in cfg_stages:
-        if st["log"] not in by_log:
-            raise RunVideoError("stage %r in the settings is not in the run log. The log has: %s"
-                                % (st["log"], ", ".join(log_names)))
     missing = [n for n in log_names if n not in [st["log"] for st in cfg_stages]]
     if missing:
-        raise RunVideoError("the run log has stage(s) with no pill in settings.stages: %s" % ", ".join(missing))
+        raise RunVideoError("the run log has stage(s) with no pill in settings.stages: %s. The stages are: %s"
+                            % (", ".join(missing), ", ".join(st["log"] for st in cfg_stages)))
+    not_run = [st["log"] for st in cfg_stages if st["log"] not in by_log]
+    if not_run:
+        notes.append("stage(s) not in the run log, left out of the pills: %s (the run stopped early?)"
+                     % ", ".join(not_run))
+        cfg_stages = [st for st in cfg_stages if st["log"] in by_log]
     stage_cfg = {st["log"]: st for st in cfg_stages}
     for c in run["checks"]:
         c["expected"] = str(s["checks"].get(c["id"], {}).get("expected", c["note"]))
@@ -477,14 +520,36 @@ def build(rows, settings, rec_size=(1920, 1080)):
     closing_on = fin + LAYOUT_MOVE + 0.3
     rerun_on = closing_on + p["closing_seconds"]
     n_checks = len(run["checks"])
-    if s["rerun"]["enabled"] and n_checks:
-        total = rerun_on + 0.6 + n_checks * p["rerun_row_seconds"] + p["rerun_hold"]
+    rerun = None
+    if rerun_rows is not None:
+        rerun = parse_run(rerun_rows)
+        if rerun["ticket"] != run["ticket"]:
+            raise RunVideoError("the rerun log is for ticket %r, not %r" % (rerun["ticket"], run["ticket"]))
+        ids = [c["id"] for c in run["checks"]]
+        extra = [c["id"] for c in rerun["checks"] if c["id"] not in ids]
+        if extra:
+            raise RunVideoError("the rerun log has check id(s) the first run does not: %s. The rerun beat refills "
+                                "the same sheet, so both runs need the same check ids" % ", ".join(extra))
+        notes.extend("rerun: " + n for n in rerun["notes"])
+    has_rerun = rerun is not None and n_checks > 0
+    if has_rerun:
+        total = rerun_on + 0.6 + (len(rerun["checks"]) + 1) * p["rerun_row_seconds"] + p["rerun_hold"]
     else:
         total = rerun_on
     n_frames = int(math.ceil(total * fps))
 
     def out_of(run_t):
         return run0 + pace.out_at(run_t)
+
+    # the footage the video needs: for each stretch that plays, only as many frames per second as it shows
+    off = s["recording_offset"]
+    footage = []
+    for o0, o1, r0, r1 in pace.pieces:
+        if r1 > r0 and o1 > o0:
+            rate = min(float(s["source_fps"]), fps * (o1 - o0) / (r1 - r0))
+            footage.append([round(r0 + off, 3), round(r1 + off, 3), round(rate, 4)])
+    if not footage:
+        footage.append([off, off, float(s["source_fps"])])
 
     checks = run["checks"]
     for i, c in enumerate(checks):
@@ -519,6 +584,16 @@ def build(rows, settings, rec_size=(1920, 1080)):
     cap_key, cap_since = None, 0.0
     frames = []
     passed = sum(1 for c in checks if c["result"] == "pass")
+    refill_at, rerun_result = {}, {}
+    if has_rerun:
+        for k, rc in enumerate(sorted(rerun["checks"], key=lambda c: c["t"])):
+            refill_at[rc["id"]] = rerun_on + 0.6 + k * p["rerun_row_seconds"]
+            rerun_result[rc["id"]] = rc["result"]
+        rerun_done = rerun_on + 0.6 + len(rerun["checks"]) * p["rerun_row_seconds"]
+        for c in checks:
+            if c["id"] not in refill_at:
+                refill_at[c["id"]] = rerun_done
+                rerun_result[c["id"]] = "not_rerun"
     for i in range(n_frames):
         t = i / fps
         phase = "intro" if t < run0 else ("run" if t < fin else "end")
@@ -589,9 +664,9 @@ def build(rows, settings, rec_size=(1920, 1080)):
         held_now = next((c for c in checks if c["out"] <= t < c["hold_end"]), None) if phase == "run" else None
         rows_state = []
         for c in checks:
-            if phase == "end" and s["rerun"]["enabled"] and t >= rerun_on:
-                refill = rerun_on + 0.6 + (c["n"] - 1) * p["rerun_row_seconds"]
-                st = c["result"] if t >= refill else "pending"
+            if has_rerun and t >= rerun_on:
+                refill = refill_at[c["id"]]
+                st = rerun_result[c["id"]] if t >= refill else "pending"
                 age = t - refill
             else:
                 st = c["result"] if t >= c["out"] else "pending"
@@ -618,7 +693,8 @@ def build(rows, settings, rec_size=(1920, 1080)):
                                                      "text": caption["caption"], "age": round(t - cap_since, 3)},
             "pills": pill_state,
             "rows": rows_state,
-            "summary": 1 if t >= run_end else 0,
+            "summary": (2 if has_rerun and t >= rerun_done else (0 if has_rerun and t >= rerun_on else 1))
+            if t >= run_end else 0,
             "a": {
                 "title": round(max(window(t, -1, card_in), window(t, card_out, run0 + 0.2)), 3),
                 "card": round(window(t, card_in, card_out, 0.5), 3),
@@ -626,13 +702,18 @@ def build(rows, settings, rec_size=(1920, 1080)):
                 if approved_out is not None else 0,
                 "safety": round(window(t, run0, fin + 0.3, 0.5), 3),
                 "closing": round(window(t, closing_on, total + 1, 0.6), 3),
-                "rerun": round(window(t, rerun_on, total + 1, 0.4), 3) if s["rerun"]["enabled"] and n_checks else 0,
+                "rerun": round(window(t, rerun_on, total + 1, 0.4), 3) if has_rerun else 0,
             },
         }
         frames.append(f)
 
     ticket = run["ticket"]
-    fill = {"ticket": ticket, "checks": n_checks}
+    names = s["excel"]["result_names"]
+    summary, summary_state = _summary_cells(checks, run["end"], str(s["excel"]["findings"] or ""), names)
+    rerun_summary, rerun_state = (_summary_cells(rerun["checks"], rerun["end"], "", names) if has_rerun
+                                  else (None, None))
+    fill = {"ticket": ticket, "checks": len(rerun["checks"]) if has_rerun else n_checks,
+            "time": fmt_long(rerun["end"]) if has_rerun else ""}
     items = s["ticket"]["items"] or [c["title"] for c in checks]
     by_hand = s["closing"]["by_hand"]
     texts = {
@@ -649,9 +730,10 @@ def build(rows, settings, rec_size=(1920, 1080)):
         "kind_names": s["excel"]["kind_names"],
         "result_names": s["excel"]["result_names"],
         "hint_run": s["excel"]["hint_run"],
-        "summary": ["%d of %d passed" % (passed, n_checks), fmt_long(run["end"]), str(s["excel"]["findings"] or ""),
-                    s["excel"]["result_names"]["pass" if passed == n_checks else "fail"]],
-        "summary_pass": passed == n_checks,
+        "summary": summary,
+        "summary_state": summary_state,
+        "rerun_summary": rerun_summary,
+        "rerun_summary_state": rerun_state,
         "closing": [
             {"label": s["closing"]["labels"][0],
              "value": str(by_hand) if by_hand not in (None, "") else s["closing"]["to_be_measured"],
@@ -670,7 +752,7 @@ def build(rows, settings, rec_size=(1920, 1080)):
         "row_filled": round(checks[min(1, n_checks - 1)]["out"] + 1.0, 3) if checks else None,
         "summary": round(run_end, 3),
         "closing": round(closing_on + 1.5, 3),
-        "rerun": round(min(total - 0.5, rerun_on + 1.2), 3) if s["rerun"]["enabled"] and n_checks else None,
+        "rerun": round(min(total - 0.5, rerun_done + 0.5), 3) if has_rerun else None,
         "end": round(total, 3),
     }
     return {
@@ -681,6 +763,8 @@ def build(rows, settings, rec_size=(1920, 1080)):
         "base_view": [round(v, 2) for v in base],
         "ticket": ticket,
         "run_seconds": run["end"],
+        "notes": notes,
+        "footage": footage,
         "stages": [{k: pl[k] for k in ("label", "log", "start", "end", "seconds", "done_out")} for pl in pills],
         "checks": [{k: c[k] for k in ("n", "id", "title", "kind", "result", "expected", "t", "out", "caption")}
                    for c in checks],

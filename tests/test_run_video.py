@@ -111,12 +111,6 @@ def test_run_log_with_a_check_before_the_start_is_refused():
         timeline.build(bad, settings(), (1920, 1080))
 
 
-def test_run_log_without_an_end_is_refused():
-    rows = [r for r in sample_rows() if r["event"] != "end"]
-    with pytest.raises(timeline.RunVideoError, match="end"):
-        timeline.build(rows, settings(), (1920, 1080))
-
-
 def test_a_long_stage_is_squeezed_to_its_cap():
     tl = timeline.build(sample_rows(), settings(pacing={"stage_max_seconds": 4.0, "check_hold": 0,
                                                         "approval_hold": 0}), (1920, 1080))
@@ -129,3 +123,106 @@ def test_run_log_that_goes_back_in_time_is_refused():
     rows[3] = dict(rows[3], t=1.0)
     with pytest.raises(timeline.RunVideoError, match="back in time"):
         timeline.build(rows, settings(), (1920, 1080))
+
+
+# ---- the rerun beat shows a real second run, or nothing
+
+def rerun_rows(results):
+    """A rerun log of the same ticket: results maps check id to its result; ids left out were not rerun."""
+    rows = [{"event": "start", "t": 0.0, "ticket": "ITEM-101", "title": "Sales dashboard totals"},
+            {"event": "stage-start", "stage": "Run checks", "t": 1.0}]
+    t = 1.0
+    for cid, result in results.items():
+        t += 3.0
+        rows.append({"event": "check", "t": t, "id": cid, "title": "Check %s" % cid, "kind": "screen",
+                     "result": result, "seconds": 3.0})
+    rows += [{"event": "stage-end", "stage": "Run checks", "t": t + 1}, {"event": "end", "t": t + 2}]
+    return rows
+
+
+def test_no_rerun_log_means_no_rerun_beat():
+    tl = timeline.build(sample_rows(), settings(), (1920, 1080))
+    assert tl["beats"]["rerun"] is None
+    assert all(f["a"]["rerun"] == 0 for f in tl["frames"])
+    # the sheet keeps the run's own results to the last frame
+    assert [r[0] for r in tl["frames"][-1]["rows"]] == ["pass"] * 5
+
+
+def test_rerun_beat_shows_the_rerun_results_not_the_first_run():
+    rows = sample_rows()
+    for r in rows:
+        if r.get("id") == "3":
+            r["result"] = "fail"
+    tl = timeline.build(rows, settings(), (1920, 1080),
+                        rerun_rows(dict([("1", "pass"), ("2", "pass"), ("3", "pass"), ("4", "blocked")])))
+    first = first_frame(tl, lambda f: f["phase"] == "end")
+    assert [r[0] for r in first["rows"]] == ["pass", "pass", "fail", "pass", "pass"]
+    last = tl["frames"][-1]
+    assert last["a"]["rerun"] > 0
+    assert [r[0] for r in last["rows"]] == ["pass", "pass", "pass", "blocked", "not_rerun"]
+    assert tl["texts"]["summary"][0] == "4 of 5 passed" and tl["texts"]["summary_state"] == "fail"
+    assert tl["texts"]["rerun_summary"][0] == "3 of 4 passed" and tl["texts"]["rerun_summary_state"] == "blocked"
+    assert last["summary"] == 2
+
+
+def test_rerun_of_another_ticket_is_refused():
+    other = rerun_rows({"1": "pass"})
+    other[0]["ticket"] = "ITEM-999"
+    with pytest.raises(timeline.RunVideoError, match="ITEM-999"):
+        timeline.build(sample_rows(), settings(), (1920, 1080), other)
+
+
+# ---- the summary row never says PASS unless every check passed
+
+def with_results(results):
+    rows = [r for r in sample_rows() if r["event"] != "check"]
+    checks = [r for r in sample_rows() if r["event"] == "check"]
+    keep = []
+    for r, res in zip(checks, results):
+        keep.append(dict(r, result=res))
+    return sorted(rows + keep, key=lambda r: (r["t"], r["event"] == "end"))
+
+
+@pytest.mark.parametrize("results, cells, word", [
+    (["pass"] * 5, "5 of 5 passed", "PASS"),
+    (["pass", "pass", "blocked", "pass", "pass"], "4 of 5 passed", "BLOCKED"),
+    (["pass", "blocked", "fail", "pass", "pass"], "3 of 5 passed", "FAIL"),
+    ([], "No checks ran", "NO CHECKS"),
+])
+def test_summary_row_verdict(results, cells, word):
+    tl = timeline.build(with_results(results), settings(), (1920, 1080))
+    summary = tl["texts"]["summary"]
+    assert summary[0] == cells and summary[3] == word
+
+
+# ---- a run that stopped early shows the stages that ran
+
+def test_run_stopped_before_the_last_stages_shows_the_stages_that_ran():
+    rows = [r for r in sample_rows() if r["t"] <= 50.0 and r["event"] != "end"]
+    rows = [r for r in rows if not (r["event"] == "stage-start" and r["stage"] == "Write report")]
+    rows.append({"event": "end", "t": 50.0})
+    tl = timeline.build(rows, settings(), (1920, 1080))
+    assert [st["label"] for st in tl["stages"]] == ["Ticket in", "Read with SOP", "Agree tests", "Run tests"]
+    assert any("Write report" in n and "Show result" in n for n in tl["notes"])
+
+
+def test_run_log_cut_off_mid_stage_still_makes_a_video_and_says_so():
+    rows = [r for r in sample_rows() if r["t"] <= 40.0 and r["event"] != "end"]
+    rows = [r for r in rows if not (r["event"] == "stage-end" and r["stage"] == "Run checks")]
+    tl = timeline.build(rows, settings(), (1920, 1080))
+    assert tl["stages"][-1]["log"] == "Run checks" and tl["stages"][-1]["end"] == 38.0
+    assert any("no end line" in n for n in tl["notes"])
+
+
+# ---- a long run cuts only the footage the video shows
+
+def test_a_two_hour_run_needs_about_as_many_footage_frames_as_the_video_has():
+    rows = sample_rows()
+    for r in rows:
+        r["t"] = r["t"] * 120          # the same run, 120 times longer: 2 hours
+        if "seconds" in r:
+            r["seconds"] = r["seconds"] * 120
+    tl = timeline.build(rows, settings(), (1920, 1080))
+    cut = sum((s1 - s0) * rate for s0, s1, rate in tl["footage"])
+    assert cut < tl["n"] * 1.05
+    assert cut < 7200 * 15 / 50          # far fewer than the whole recording at 15 frames a second

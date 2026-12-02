@@ -75,3 +75,36 @@ def test_an_unfinished_run_is_refused(tmp_path):
     run.write_text(json.dumps({"event": "start", "t": 0, "at": "2026-01-05T09:00:00"}))
     with pytest.raises(SystemExit):
         time_log.from_run(tmp_path / "time.csv", run)
+
+
+def test_a_rerun_of_the_same_ticket_is_its_own_line(tmp_path):
+    log = tmp_path / "time.csv"
+    for start in ("2026-01-05T09:00:00", "2026-01-05T11:00:00"):
+        run = tmp_path / ("run-%s.jsonl" % start[11:13])
+        run.write_text("\n".join(json.dumps(x) for x in [
+            {"event": "start", "t": 0, "at": start, "ticket": "ITEM-101", "title": "Totals"},
+            {"event": "end", "t": 60, "at": "x"}]))
+        time_log.from_run(log, run)
+    assert len(time_log.read(log)) == 2
+
+
+def test_log_open_elsewhere_says_so_and_keeps_the_old_file(tmp_path, monkeypatch):
+    log = tmp_path / "time.csv"
+    time_log.start(log, "A", now=T0)
+    before = log.read_bytes()
+
+    def locked(self, target):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(pathlib.Path, "replace", locked)
+    with pytest.raises(SystemExit) as e:
+        time_log.start(log, "B", now=T0)
+    assert "open in another program" in str(e.value)
+    assert log.read_bytes() == before and not (tmp_path / "time.csv.tmp").exists()
+
+
+def test_a_log_resaved_with_semicolons_is_refused_plainly(tmp_path):
+    log = tmp_path / "time.csv"
+    log.write_text("date;project;task;started\n2026-01-05;x;A;2026-01-05T09:00:00\n")
+    with pytest.raises(SystemExit):
+        time_log.read(log)

@@ -1,28 +1,74 @@
-"""Write QA results into his Excel template, live, so the open workbook redraws row by row.
+"""Write QA results into your Excel template, live, so the open workbook redraws row by row.
 
 On Windows with Excel installed it drives Excel itself (pywin32), so each row appears in the open window
-the moment a check finishes. Without Excel it writes the file with openpyxl instead and says so: the
-results are the same, but nothing redraws live.
+the moment a check finishes. Only when Excel cannot be reached at all does it write the file with openpyxl
+instead, and it says so: the results are the same, but nothing redraws live. While Excel holds the file,
+it never falls back (that would lose rows); if Excel stays busy it stops and says why.
 
 Usage:
     python excel_live.py open  <settings.json> <run file .xlsx>      copy the template, open it in Excel
     python excel_live.py row   <settings.json> <run file .xlsx> --id 1 --title "..." --kind screen --result pass --seconds 12.5 [--note "..."]
-    python excel_live.py close <settings.json> <run file .xlsx>      save (and leave it open for him)
+    python excel_live.py close <settings.json> <run file .xlsx>      save (and leave it open on screen)
 
-Settings used (from his settings file): excel_template, excel_sheet, excel_first_row, excel_columns
+Settings used (from your settings file): excel_template, excel_sheet, excel_first_row, excel_columns
 (a map from field name to column letter, e.g. {"id": "A", "title": "B", "result": "D"}).
 Fields: id, title, kind, result, seconds, note, time (clock time the row was written).
 """
 import argparse
 import datetime
 import json
+import os
 import pathlib
 import shutil
 import sys
+import time
 
 FIELDS = ("id", "title", "kind", "result", "seconds", "note", "time")
 NEEDED = ("excel_template", "excel_sheet", "excel_first_row", "excel_columns")
 FALLBACK_NOTE = "Excel is not reachable, so the file is written directly and will not redraw live."
+BUSY = {0x8001010A - 2**32, 0x80010001 - 2**32}   # Excel is busy (a cell is being edited, a dialog is open): try again
+BUSY_WAIT = 30
+
+
+def as_text(value):
+    """Text that starts like a formula (=, +, -, @) is stored as text, never run as a formula."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
+def _hresult(e):
+    code = getattr(e, "hresult", None)
+    if code is None and getattr(e, "args", None):
+        code = e.args[0]
+    return code
+
+
+def retry_busy(fn, wait=BUSY_WAIT, sleep=time.sleep):
+    """Run fn; while Excel says it is busy, tell the user once and keep trying for up to `wait` seconds."""
+    told, waited = False, 0.0
+    while True:
+        try:
+            return fn()
+        except Exception as e:
+            if _hresult(e) not in BUSY:
+                raise
+            if waited >= wait:
+                raise SystemExit("Excel stayed busy for %d seconds. Click out of the cell (or close the dialog) "
+                                 "in Excel, then run this row again. Nothing was written." % wait)
+            if not told:
+                print("Excel is busy: please click out of the cell you are typing in.", file=sys.stderr)
+                told = True
+            sleep(1.0)
+            waited += 1.0
+
+
+def _connect_excel():
+    import win32com.client  # only on Windows with pywin32
+    try:
+        return win32com.client.GetActiveObject("Excel.Application")
+    except Exception:
+        return win32com.client.Dispatch("Excel.Application")
 
 
 def load_settings(path):
@@ -50,37 +96,51 @@ def col_index(letter):
 class ComSheet:
     """The sheet inside the running Excel. Each write shows up in the open window at once."""
 
-    def __init__(self, run_file, sheet, excel=None):
-        if excel is None:
-            import win32com.client  # only on Windows with pywin32
-            excel = win32com.client.Dispatch("Excel.Application")
+    def __init__(self, run_file, sheet, excel):
         excel.Visible = True
         excel.ScreenUpdating = True
-        excel.UserControl = True   # Excel stays open for him after this script ends
+        excel.UserControl = True   # Excel stays open for the user after this script ends
         self.excel = excel
-        self.book = self._find_open(run_file) or excel.Workbooks.Open(str(run_file))
-        self.sheet = self.book.Worksheets(sheet)
+        self.book = retry_busy(lambda: self._find_open(run_file)) or retry_busy(
+            lambda: excel.Workbooks.Open(str(run_file)))
+        self.sheet = retry_busy(lambda: self.book.Worksheets(sheet))
 
     def _find_open(self, run_file):
-        want = str(pathlib.Path(run_file).resolve()).lower()
+        """The run file if Excel already has it open. Matched by the same file on disk, or else by name,
+        because OneDrive and mapped drives give Excel a different-looking path for the same file."""
+        run_file = pathlib.Path(run_file)
+        by_name = None
         for i in range(1, self.excel.Workbooks.Count + 1):
             b = self.excel.Workbooks(i)
-            if str(b.FullName).lower() == want:
-                return b
-        return None
+            full = str(b.FullName)
+            try:
+                if os.path.samefile(full, str(run_file)):
+                    return b
+            except OSError:
+                pass
+            if str(b.Name).lower() == run_file.name.lower():
+                by_name = b
+        return by_name
 
     def get(self, row, col):
-        return self.sheet.Cells(row, col).Value
+        return retry_busy(lambda: self.sheet.Cells(row, col).Value)
 
     def set(self, row, col, value):
-        self.sheet.Cells(row, col).Value = value
+        def put():
+            self.sheet.Cells(row, col).Value = as_text(value)
+        retry_busy(put)
 
     def show(self, row, col):
-        self.sheet.Activate()
-        self.sheet.Cells(row, col).Select()   # moves the view to the new row as it fills
+        def go():
+            self.sheet.Activate()
+            self.sheet.Cells(row, col).Select()   # moves the view to the new row as it fills
+        retry_busy(go)
+
+    def front(self):
+        retry_busy(lambda: self.book.Activate())
 
     def save(self):
-        self.book.Save()
+        retry_busy(lambda: self.book.Save())
 
 
 class FileSheet:
@@ -98,23 +158,31 @@ class FileSheet:
         return self.sheet.cell(row=row, column=col).value
 
     def set(self, row, col, value):
-        self.sheet.cell(row=row, column=col).value = value
+        cell = self.sheet.cell(row=row, column=col)
+        cell.value = value
+        if isinstance(value, str):
+            cell.data_type = "s"   # never a formula, even if it starts with "="
 
     def show(self, row, col):
+        pass
+
+    def front(self):
         pass
 
     def save(self):
         self.book.save(self.path)
 
 
-def open_sheet(run_file, sheet, excel=None, prefer_excel=True):
-    """Excel itself when it can be reached, else the file. Returns (sheet, live?)."""
-    if prefer_excel:
+def open_sheet(run_file, sheet, excel=None, connect=_connect_excel):
+    """Excel itself when it can be reached, else the file. Returns (sheet, live?).
+    Only a failure to reach Excel at all falls back to the file; once Excel is there, its errors stop the run."""
+    if excel is None:
         try:
-            return ComSheet(run_file, sheet, excel=excel), True
-        except Exception as e:  # no pywin32, no Excel, or Excel refused
+            excel = connect()
+        except Exception as e:  # no pywin32 or no Excel on this machine
             print("%s (%s)" % (FALLBACK_NOTE, e.__class__.__name__), file=sys.stderr)
-    return FileSheet(run_file, sheet), False
+            return FileSheet(run_file, sheet), False
+    return ComSheet(run_file, sheet, excel), True
 
 
 def next_empty_row(sheet, first_row, id_col, limit=10000):
@@ -153,6 +221,8 @@ def start_run_file(settings, run_file):
 
 
 def main(argv=None):
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("cmd", choices=("open", "row", "close"))
     p.add_argument("settings")
@@ -174,6 +244,7 @@ def main(argv=None):
         print("row %d written%s" % (row, "" if live else " (file only, not live)"))
     else:
         sheet.save()
+        sheet.front()   # bring the workbook to the front for the user
         print("%s %s%s" % ("opened" if a.cmd == "open" else "saved", a.run_file, "" if live else " (file only, not live)"))
 
 

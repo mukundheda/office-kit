@@ -9,7 +9,7 @@
     "fps / source_fps": "Frames per second of the video, and of the footage cut from the recording. 30 and 15 are fine for screen recordings.",
     "title": "The line shown before and after the ticket card.",
     "ticket.from / ticket.title / ticket.items": "The ticket card that opens the clip. {ticket} becomes the ticket number from the run log. title null uses the run log's title; items null lists the check titles.",
-    "stages": "The pills along the top, in order. log is the stage name in the run log, label is what the pill says. Optional per stage: spot (a region name, shown while that stage runs), speed, min_seconds, max_seconds (override pacing for that stage). null uses the run log's stage names.",
+    "stages": "The pills along the top, in order. log is the stage name in the run log (qa-run writes exactly: Ticket in, Read with SOP, Agree tests, Run checks, Write report, Show result), label is what the pill says. A stage missing from the log (the run stopped early) is left out, and --check says so. Optional per stage: spot (a region name, shown while that stage runs), speed, min_seconds, max_seconds (override pacing for that stage). null uses the run log's stage names.",
     "captions": "Text at the bottom of the clip per beat. Key is a check id (\"1\") or a stage's log name. A check without one shows its title.",
     "checks": "Per check id: expected (the Expected column of the sheet; default is the check's note in the run log) and spot (a region name or [x, y, width, height] for where on screen that check looks).",
     "regions": "Named parts of the recording, [x, y, width, height] in recording pixels. kind_spot says which one the spotlight uses for each kind of check when the check has no spot of its own.",
@@ -19,8 +19,8 @@
     "safety": "The safety line along the bottom while the run plays.",
     "closing.by_hand": "How long the same ticket takes by hand, as you want it shown (for example \"45 min\"). null shows closing.to_be_measured instead. With Claude and Checks passed come from the run log.",
     "closing.labels": "The three words over the closing numbers.",
-    "excel": "The sheet beside the run. file_name and app_name label its title bar. findings is the text in the summary row (for example \"1 finding\"). region: optional [x, y, width, height] of a real Excel window in the recording, shown live instead of the drawn sheet. screenshot: optional picture of the real workbook, shown when the sheet opens up at the end.",
-    "rerun": "The last beat: the same ticket refills after a fix. enabled false leaves it out. {checks} becomes the number of checks.",
+    "excel": "The sheet beside the run. file_name and app_name label its title bar. result_names are the words in the Result column; the summary row says FAIL if any check failed, else BLOCKED if any was blocked, else PASS (NO CHECKS when none ran). findings is the text in the summary row (for example \"1 finding\"). region: optional [x, y, width, height] of a real Excel window in the recording, shown live instead of the drawn sheet. screenshot: optional picture of the real workbook, shown when the sheet opens up at the end.",
+    "rerun": "The last beat: the same sheet refills with the results of a rerun after a fix. log is the rerun's own run log (from its own run folder); null (the default) leaves the beat out. The rerun must be the same ticket with the same check ids. {checks} becomes the number of checks rerun, {time} how long the rerun took.",
     "logo": "Optional picture shown bottom right (png or svg). null shows nothing.",
     "colors": "background and raised are the charcoal; screen is the green for screen checks and the filled pills; database is the blue for database checks.",
     "pacing.speed": "How much faster than real time the run plays (1.5 = half as fast again).",
@@ -83,16 +83,16 @@
     "app_name": "Excel",
     "columns": ["#", "Test case", "Kind", "Expected", "Result"],
     "kind_names": {"screen": "Screen", "database": "Database"},
-    "result_names": {"pass": "PASS", "fail": "FAIL", "blocked": "BLOCKED", "pending": "Pending"},
+    "result_names": {"pass": "PASS", "fail": "FAIL", "blocked": "BLOCKED", "pending": "Pending", "none": "NO CHECKS", "not_rerun": "Not rerun"},
     "findings": "",
     "hint_run": "Filling in as each check finishes",
     "region": null,
     "screenshot": null
   },
   "rerun": {
-    "enabled": true,
+    "log": null,
     "text": "Rerun after a fix",
-    "subtext": "same ticket, same {checks} checks, no extra work"
+    "subtext": "same ticket, {checks} checks again, {time}"
   },
   "logo": null,
   "colors": {

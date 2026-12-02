@@ -19,7 +19,8 @@ paths you set in your own settings file.
 
 1. **Python 3.10 or newer** from python.org. In the installer, tick "Add python.exe to PATH".
 2. **ffmpeg** (for videos). In a terminal: `winget install Gyan.FFmpeg`. Close and reopen the terminal,
-   then `ffmpeg -version` should print a version.
+   then `ffmpeg -version` should print a version. Restart Cursor too: Claude Code inside it keeps the old
+   PATH until Cursor itself restarts.
 3. **A screen recorder.** The Snipping Tool in Windows 11 records the screen already. If you want more
    control, `winget install OBSProject.OBSStudio`.
 4. **Python packages**, in the kit folder:
@@ -29,10 +30,11 @@ paths you set in your own settings file.
    ```
 5. **Claude in Chrome** extension in Chrome, signed in, so Claude can drive Power BI in the browser.
 6. **Copy the skills.** Copy each folder inside `skills\` into `%USERPROFILE%\.claude\skills\`
-   (make the folder if it is not there). Restart Claude Code in Cursor.
+   (in File Explorer, paste `%USERPROFILE%\.claude` into the address bar; make a `skills` folder if there
+   is none). Restart Cursor.
 7. **Settings.** Make the folder `%USERPROFILE%\.office-kit\`, copy `settings.example.json` into it as
    `settings.json`, and fill in your paths. No passwords go in it: the database line uses your Windows
-   login (`-E`).
+   login (`-E`). The real safety for the database is the login itself: it should only have read rights.
 
 ## First run (5 minutes)
 

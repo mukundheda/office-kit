@@ -109,6 +109,10 @@ class FakeSheet:
 class FakeBook:
     def __init__(self, name, sheet):
         self.FullName, self.sheet, self.saved = name, sheet, 0
+        self.Name = pathlib.PureWindowsPath(name).name if "\\" in name else pathlib.PurePosixPath(name).name
+
+    def Activate(self):
+        pass
 
     def Worksheets(self, name):
         assert name == "Results"
@@ -168,14 +172,10 @@ def test_falls_back_to_the_file_when_excel_is_not_there_and_says_so(tmp_path, ca
     s = dict(SETTINGS, excel_template=str(template))
     run_file = excel_live.start_run_file(s, tmp_path / "runs" / "run1.xlsx")
 
-    class NoExcel:
-        def __getattr__(self, name):
-            raise OSError("Excel not installed")
+    def no_excel():
+        raise ImportError("No module named win32com")
 
-        def __setattr__(self, name, value):
-            raise OSError("Excel not installed")
-
-    sheet, live = excel_live.open_sheet(run_file, "Results", excel=NoExcel())
+    sheet, live = excel_live.open_sheet(run_file, "Results", connect=no_excel)
     assert not live
     assert "will not redraw live" in capsys.readouterr().err
     excel_live.write_row(sheet, s, {"id": "1", "title": "Region total", "result": "pass"})
@@ -212,16 +212,101 @@ def test_column_letters():
     assert [excel_live.col_index(x) for x in ("A", "Z", "AA", "ab")] == [1, 26, 27, 28]
 
 
+def test_once_excel_is_there_its_errors_stop_the_run_instead_of_writing_the_file(tmp_path):
+    class Broken(FakeExcel):
+        @property
+        def Workbooks(self):
+            raise RuntimeError("file is locked")
+
+        @Workbooks.setter
+        def Workbooks(self, v):
+            pass
+
+    with pytest.raises(RuntimeError):
+        excel_live.open_sheet(tmp_path / "run.xlsx", "Results", excel=Broken())
+
+
+def test_open_workbook_found_by_name_when_excel_shows_a_web_path(tmp_path):
+    sheet = FakeSheet()
+    book = FakeBook("https://files.example.com/personal/QA runs/run.xlsx", sheet)
+    excel = FakeExcel([book])
+    s, live = excel_live.open_sheet(tmp_path / "run.xlsx", "Results", excel=excel)
+    excel_live.write_row(s, SETTINGS, {"id": "1", "result": "pass"})
+    assert excel.Workbooks.Count == 1 and sheet.cells[(3, 1)] == "1"
+
+
+def test_busy_excel_is_retried_then_stops_with_a_plain_message(capsys):
+    calls = []
+
+    class Busy(Exception):
+        hresult = 0x8001010A - 2**32
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise Busy()
+        return "ok"
+
+    assert excel_live.retry_busy(flaky, wait=5, sleep=lambda s: None) == "ok"
+    assert "click out of the cell" in capsys.readouterr().err
+
+    def always_busy():
+        raise Busy()
+
+    with pytest.raises(SystemExit) as e:
+        excel_live.retry_busy(always_busy, wait=3, sleep=lambda s: None)
+    assert "Nothing was written" in str(e.value)
+
+    def other():
+        raise ValueError("real error")
+
+    with pytest.raises(ValueError):
+        excel_live.retry_busy(other, sleep=lambda s: None)
+
+
+def test_text_that_looks_like_a_formula_stays_text(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    sheet = FakeSheet()
+    excel = FakeExcel([FakeBook(str((tmp_path / "run.xlsx").resolve()), sheet)])
+    s, _ = excel_live.open_sheet((tmp_path / "run.xlsx").resolve(), "Results", excel=excel)
+    excel_live.write_row(s, SETTINGS, {"id": "1", "title": "=244 seen", "result": "pass"})
+    assert sheet.cells[(3, 2)] == "'=244 seen"
+    wb = openpyxl.Workbook()
+    wb.active.title = "Results"
+    wb.save(tmp_path / "f.xlsx")
+    fs = excel_live.FileSheet(tmp_path / "f.xlsx", "Results")
+    excel_live.write_row(fs, SETTINGS, {"id": "1", "title": "=SUM(A1:A2)", "result": "pass"})
+    cell = openpyxl.load_workbook(tmp_path / "f.xlsx")["Results"]["B3"]
+    assert cell.data_type == "s" and cell.value == "=SUM(A1:A2)"
+
+
+def test_run_log_refuses_repeats_the_video_would_refuse(tmp_path):
+    log = tmp_path / "run.jsonl"
+    run_log.append(log, "start", now=at(0), ticket="I", title="t")
+    run_log.append(log, "stage-start", now=at(1), stage="Ticket in")
+    with pytest.raises(SystemExit):
+        run_log.append(log, "stage-start", now=at(2), stage="Read with SOP")   # two stages at once
+    run_log.append(log, "stage-end", now=at(3), stage="Ticket in")
+    with pytest.raises(SystemExit):
+        run_log.append(log, "stage-start", now=at(4), stage="Ticket in")       # same stage twice
+    run_log.append(log, "stage-start", now=at(5), stage="Run checks")
+    run_log.append(log, "check", now=at(6), id="3", title="x", kind="screen", result="fail")
+    with pytest.raises(SystemExit):
+        run_log.append(log, "check", now=at(7), id="3", title="x", kind="screen", result="pass")
+    run_log.append(log, "check", now=at(8), id="3b", title="x again", kind="screen", result="pass")
+
+
 # ---------- database: read only ----------
 import db_query  # noqa: E402
 
 
 @pytest.mark.parametrize("sql", [
     "SELECT COUNT(*) FROM sales WHERE region = 'North'",
-    "with t as (select region, sum(amount) a from sales group by region) select * from t;",
-    "SELECT last_update, created_at FROM orders -- delete later\n",
+    "with t as (select region, sum(amount) a from sales group by region) select * from t",
+    "SELECT last_update, created_at, next_date FROM orders",
     "SELECT * FROM notes WHERE text = 'please delete this row'",
-    "SELECT 1 /* drop this check later */",
+    "SELECT [set], [use] FROM settings_table",
+    "SELECT region,\n  SUM(amount)\nFROM sales\nGROUP BY region",
 ])
 def test_plain_reads_pass(sql):
     assert db_query.check_read_only(sql)
@@ -236,7 +321,26 @@ def test_plain_reads_pass(sql):
     "WITH x AS (SELECT 1 a) DELETE FROM sales",
     "EXEC sp_who",
     "SELECT 1; SELECT 2",
+    "SELECT 1 -- just a note",
     "",
+    # found by the review: comment markers inside quotes or brackets hid the rest from the old check
+    "SELECT '--' DROP TABLE sales",
+    "SELECT '--' EXEC xp_cmdshell 'dir'",
+    "SELECT 1 AS [--] UPDATE sales SET amount = 0",
+    "SELECT '/*'; DELETE FROM sales; SELECT '*/'",
+    # found by the review: words the old list missed (T-SQL needs no semicolons)
+    "SELECT 1 DISABLE TRIGGER ALL ON DATABASE",
+    "SELECT * FROM OPENQUERY(LinkedSrv, 'UPDATE t SET a=1')",
+    "SELECT NEXT VALUE FOR dbo.seq",
+    "SELECT * FROM sales WITH (TABLOCKX, HOLDLOCK) WAITFOR DELAY '01:00:00'",
+    "SELECT 1 RECEIVE TOP(1) * FROM q",
+    "SELECT 1 SET CONTEXT_INFO 0x01",
+    # sqlcmd's own commands and variables
+    "SELECT 1\nGO\nDROP TABLE sales",
+    "SELECT 1\n:!! dir",
+    "SELECT $(evil)",
+    "PRINT 'hello'",
+    "RAISERROR('x', 16, 1)",
 ])
 def test_anything_that_could_write_is_refused(sql):
     with pytest.raises(SystemExit):

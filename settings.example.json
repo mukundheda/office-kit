@@ -8,5 +8,5 @@
   "runs_folder": "C:\\path\\to\\QA runs",
   "time_log": "C:\\path\\to\\QA runs\\time-log.csv",
   "lanes_folder": "C:\\path\\to\\work\\lanes",
-  "db_command": ["sqlcmd", "-S", "server-name", "-d", "database-name", "-E", "-W", "-Q", "{query}"]
+  "db_command": ["sqlcmd", "-S", "server-name", "-d", "database-name", "-E", "-W", "-x", "-f", "65001", "-Q", "{query}"]
 }

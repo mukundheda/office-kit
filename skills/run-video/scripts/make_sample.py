@@ -47,7 +47,7 @@ LINES = [  # run time, text, colour
     (37.5, "database (read only): SELECT region, SUM(amount) FROM sales", "#8BD"),
     (39.0, "  6 rows: North 312k, South 284k, East 201k, ...", "#AAA"),
     (41.5, "check 3 PASS  Region totals = database (6 of 6)", "#7CF"),
-    (46.5, "check 4 PASS  North bar: expected $312k, seen $312k", "#7C7"),
+    (46.5, "check 4 FAIL  North bar: expected $312k, seen $298k", "#E77"),
     (48.0, "database (read only): SELECT order_id, COUNT(*) ... HAVING > 1", "#8BD"),
     (49.5, "  0 rows", "#AAA"),
     (51.5, "check 5 PASS  No order counted twice", "#7CF"),
@@ -114,19 +114,23 @@ def cursor_at(run_t):
     return prev, 25.0 <= run_t < 52.5
 
 
-def run_log_lines():
-    t0 = datetime.datetime(2026, 1, 5, 9, 0, 0)
+def run_log_lines(fail_ids=("4",), scale=1.0, hour=9):
+    """The run log as qa-run would write it. The first run fails check 4; the rerun (after a fix) passes
+    everything and goes a little faster."""
+    t0 = datetime.datetime(2026, 1, 5, hour, 0, 0)
     ev = [(0.0, {"event": "start", "ticket": "ITEM-101", "title": "Sales dashboard shows the right totals"})]
     for name, a, b in STAGES:
         ev.append((a, {"event": "stage-start", "stage": name}))
         ev.append((b, {"event": "stage-end", "stage": name}))
     ev.append((APPROVED, {"event": "approved"}))
     for t, cid, kind, title, expected, _ in CHECKS:
-        ev.append((t, {"event": "check", "id": cid, "title": title, "kind": kind, "result": "pass", "note": expected}))
+        ev.append((t, {"event": "check", "id": cid, "title": title, "kind": kind,
+                       "result": "fail" if cid in fail_ids else "pass", "note": expected}))
     ev.append((END, {"event": "end"}))
     ev.sort(key=lambda e: e[0])
     out, last = [], 0.0
     for t, row in ev:
+        t = round(t * scale, 2)
         if row["event"] == "check":
             row["seconds"] = round(t - last, 2)
         if row["event"] in ("check", "stage-start", "approved", "start"):
@@ -138,6 +142,9 @@ def run_log_lines():
 
 
 def main(argv):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     if len(argv) != 1:
         print(__doc__)
         return 1
@@ -150,6 +157,7 @@ def main(argv):
     from playwright.sync_api import sync_playwright
 
     (folder / "sample-run.jsonl").write_text("\n".join(run_log_lines()) + "\n", encoding="utf-8")
+    (folder / "sample-rerun.jsonl").write_text("\n".join(run_log_lines((), 0.8, 10)) + "\n", encoding="utf-8")
     db_lines = [i for i, l in enumerate(LINES) if l[1].startswith("database")]
     settings = json.loads((pathlib.Path(__file__).resolve().parent.parent / "settings.example.json").read_text(encoding="utf-8"))
     settings.update({
@@ -157,6 +165,7 @@ def main(argv):
         "recording_offset": OFFSET, "logo": None,
         "regions": {"run": TERM, "dashboard": DASH},
     })
+    settings["rerun"]["log"] = "sample-rerun.jsonl"
     settings["checks"] = {
         "1": {"expected": "$1.24M", "spot": TILES["sales"]},
         "2": {"expected": "8,412", "spot": TILES["orders"]},
@@ -185,7 +194,7 @@ def main(argv):
         b.close()
     enc.stdin.close()
     enc.wait()
-    page_file.unlink()
+    page_file.unlink(missing_ok=True)
     print("Sample written to", folder)
     print("Next: python make_video.py", folder / "sample-settings.json")
     return 0
