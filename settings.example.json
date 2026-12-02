@@ -1,0 +1,12 @@
+{
+  "_notes": "Copy to %USERPROFILE%\\.office-kit\\settings.json and fill in. Keep it outside the kit folder. Never put a password in it.",
+  "sop_path": "C:\\path\\to\\your\\QA SOP.docx",
+  "excel_template": "C:\\path\\to\\your\\test report template.xlsx",
+  "excel_sheet": "Results",
+  "excel_first_row": 2,
+  "excel_columns": {"id": "A", "title": "B", "kind": "C", "result": "D", "seconds": "E", "note": "F", "time": "G"},
+  "runs_folder": "C:\\path\\to\\QA runs",
+  "time_log": "C:\\path\\to\\QA runs\\time-log.csv",
+  "lanes_folder": "C:\\path\\to\\work\\lanes",
+  "db_command": ["sqlcmd", "-S", "server-name", "-d", "database-name", "-E", "-W", "-Q", "{query}"]
+}

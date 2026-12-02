@@ -1,0 +1,127 @@
+{
+  "_notes": {
+    "about": "Copy this file next to your recording, rename it (for example item-101-video.json) and change what differs for this video. Paths are relative to this file. Keys starting with _ are ignored. Anything you leave out uses the value shown here.",
+    "recording": "REQUIRED. The screen recording of the run (mp4, mkv, mov).",
+    "run_log": "REQUIRED. The run log the qa-run skill wrote for that run (one JSON line per moment).",
+    "output": "Where the finished video goes.",
+    "recording_offset": "Seconds into the recording when the run log's start line was written. Start recording first, then start the run, and put the gap here. Run --stills and look at the first check to confirm.",
+    "recording_crop": "Optional [x, y, width, height] in recording pixels: the only part of the screen the video shows (leave out the taskbar, other windows). null shows the whole screen.",
+    "fps / source_fps": "Frames per second of the video, and of the footage cut from the recording. 30 and 15 are fine for screen recordings.",
+    "title": "The line shown before and after the ticket card.",
+    "ticket.from / ticket.title / ticket.items": "The ticket card that opens the clip. {ticket} becomes the ticket number from the run log. title null uses the run log's title; items null lists the check titles.",
+    "stages": "The pills along the top, in order. log is the stage name in the run log, label is what the pill says. Optional per stage: spot (a region name, shown while that stage runs), speed, min_seconds, max_seconds (override pacing for that stage). null uses the run log's stage names.",
+    "captions": "Text at the bottom of the clip per beat. Key is a check id (\"1\") or a stage's log name. A check without one shows its title.",
+    "checks": "Per check id: expected (the Expected column of the sheet; default is the check's note in the run log) and spot (a region name or [x, y, width, height] for where on screen that check looks).",
+    "regions": "Named parts of the recording, [x, y, width, height] in recording pixels. kind_spot says which one the spotlight uses for each kind of check when the check has no spot of its own.",
+    "kind_spot": "Default spotlight region per check kind: screen checks look at the dashboard, database checks at the run.",
+    "database_chip": "The badge at the top of the clip while a database check is in the spotlight. Empty leaves it out.",
+    "approval_text": "The tick shown when the test plan is approved (the run log's approved line).",
+    "safety": "The safety line along the bottom while the run plays.",
+    "closing.by_hand": "How long the same ticket takes by hand, as you want it shown (for example \"45 min\"). null shows closing.to_be_measured instead. With Claude and Checks passed come from the run log.",
+    "closing.labels": "The three words over the closing numbers.",
+    "excel": "The sheet beside the run. file_name and app_name label its title bar. findings is the text in the summary row (for example \"1 finding\"). region: optional [x, y, width, height] of a real Excel window in the recording, shown live instead of the drawn sheet. screenshot: optional picture of the real workbook, shown when the sheet opens up at the end.",
+    "rerun": "The last beat: the same ticket refills after a fix. enabled false leaves it out. {checks} becomes the number of checks.",
+    "logo": "Optional picture shown bottom right (png or svg). null shows nothing.",
+    "colors": "background and raised are the charcoal; screen is the green for screen checks and the filled pills; database is the blue for database checks.",
+    "pacing.speed": "How much faster than real time the run plays (1.5 = half as fast again).",
+    "pacing.stage_min_seconds / stage_max_seconds": "Every stage stays on screen at least / at most this long, sped up or slowed down to fit. 0 for max means no cap.",
+    "pacing.gap_max_seconds": "Time between stages is squeezed to at most this.",
+    "pacing.title_seconds / ticket_card_seconds": "How long the title and the ticket card hold at the start.",
+    "pacing.approval_hold / check_hold": "The footage pauses this long when the plan is approved and when each check finishes, so the room can read the tick and the new row.",
+    "pacing.summary_hold / closing_seconds": "Pause on the filled sheet before it opens up; how long the closing line holds.",
+    "pacing.rerun_row_seconds / rerun_hold": "In the rerun beat, the gap between rows refilling and the hold after.",
+    "pacing.move_seconds / max_zoom": "How long the spotlight and the zoom take to move; how far the view may zoom in.",
+    "ffmpeg": "Full path to ffmpeg if it is not on PATH. null finds it on PATH."
+  },
+  "recording": "recording.mp4",
+  "run_log": "run-log.jsonl",
+  "output": "out/run-video.mp4",
+  "recording_offset": 0.0,
+  "recording_crop": null,
+  "fps": 30,
+  "source_fps": 15,
+  "title": "Claude ran one QA ticket from start to finish",
+  "ticket": {
+    "from": "Ticket {ticket}",
+    "title": null,
+    "items": null
+  },
+  "stages": [
+    {"log": "Ticket in", "label": "Ticket in"},
+    {"log": "Read with SOP", "label": "Read with SOP"},
+    {"log": "Agree tests", "label": "Agree tests"},
+    {"log": "Run checks", "label": "Run tests", "max_seconds": 30},
+    {"log": "Write report", "label": "Write report"},
+    {"log": "Show result", "label": "Show result"}
+  ],
+  "captions": {
+    "Ticket in": "Claude reads the ticket",
+    "Read with SOP": "It reads the QA steps for this kind of ticket",
+    "Agree tests": "It proposes the checks and waits for your yes",
+    "Write report": "It writes the report into the workbook",
+    "Show result": "It opens the finished report"
+  },
+  "checks": {},
+  "regions": {
+    "run": [0, 0, 960, 1080],
+    "dashboard": [960, 0, 960, 1080]
+  },
+  "kind_spot": {
+    "screen": "dashboard",
+    "database": "run"
+  },
+  "approval_text": "Test plan approved by you before anything ran",
+  "database_chip": "Database open, read only",
+  "safety": ["Test login only", "Database read only", "Nothing saved"],
+  "closing": {
+    "by_hand": null,
+    "labels": ["By hand", "With Claude", "Checks passed"],
+    "to_be_measured": "to be measured"
+  },
+  "excel": {
+    "file_name": "{ticket} test report.xlsx",
+    "app_name": "Excel",
+    "columns": ["#", "Test case", "Kind", "Expected", "Result"],
+    "kind_names": {"screen": "Screen", "database": "Database"},
+    "result_names": {"pass": "PASS", "fail": "FAIL", "blocked": "BLOCKED", "pending": "Pending"},
+    "findings": "",
+    "hint_run": "Filling in as each check finishes",
+    "region": null,
+    "screenshot": null
+  },
+  "rerun": {
+    "enabled": true,
+    "text": "Rerun after a fix",
+    "subtext": "same ticket, same {checks} checks, no extra work"
+  },
+  "logo": null,
+  "colors": {
+    "background": "#20262A",
+    "raised": "#3D4647",
+    "pill": "#2C3337",
+    "screen": "#40AA1D",
+    "database": "#1978C0",
+    "fail": "#C8382E",
+    "text": "#F2F4F5",
+    "muted": "#8C989F",
+    "soft": "#C9D0D4",
+    "sheet_bar": "#217346"
+  },
+  "pacing": {
+    "speed": 1.5,
+    "stage_min_seconds": 3.0,
+    "stage_max_seconds": 12.0,
+    "gap_max_seconds": 1.0,
+    "title_seconds": 1.5,
+    "ticket_card_seconds": 5.0,
+    "approval_hold": 3.0,
+    "check_hold": 2.5,
+    "summary_hold": 1.2,
+    "closing_seconds": 6.0,
+    "rerun_row_seconds": 0.3,
+    "rerun_hold": 3.0,
+    "move_seconds": 0.9,
+    "max_zoom": 1.8
+  },
+  "ffmpeg": null
+}

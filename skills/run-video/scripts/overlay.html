@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Run video frame</title>
+<style>
+  /* One frame of the video, 1920 x 1080. 1rem is 1% of the width, so every size below scales with it.
+     Nothing here moves by itself: render(i) sets every position and opacity from the timeline, so any
+     frame can be drawn on its own and comes out the same every time. */
+  :root { --bg:#20262A; --raised:#3D4647; --pill:#2C3337; --screen:#40AA1D; --database:#1978C0; --fail:#C8382E;
+          --text:#F2F4F5; --muted:#8C989F; --soft:#C9D0D4; --sheetbar:#217346; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html { font-size:19.2px; }
+  html, body { width:1920px; height:1080px; overflow:hidden; }
+  body { background:var(--bg); color:var(--text); font-family:"Segoe UI","Avenir Next",system-ui,sans-serif; }
+  #stage { position:absolute; left:0; top:0; width:1920px; height:1080px; overflow:hidden; background:var(--bg); }
+
+  #clip { position:absolute; overflow:hidden; background:var(--bg); }
+  #cam { position:absolute; left:0; top:0; transform-origin:0 0; }
+  #cam img { display:block; }
+  #veil { position:absolute; left:0; top:0; width:100%; height:100%; }
+  .ring { position:absolute; border-radius:.8rem; pointer-events:none; }
+  #cap { position:absolute; left:2.4%; bottom:4%; background:var(--bg); color:#fff; border-radius:1rem; padding:1rem 1.4rem;
+         display:flex; gap:1rem; align-items:center; font-weight:600; max-width:64%; line-height:1.2; }
+  #cap b { color:#fff; padding:.4rem .8rem; border-radius:.5rem; line-height:1; font-weight:800; }
+
+  #chip { position:absolute; right:2.4%; top:4%; display:flex; align-items:center; gap:.6rem; font-size:1.1rem; font-weight:600;
+          padding:.6rem 1rem; border-radius:999px; background:var(--bg); color:#fff; box-shadow:0 1rem 3rem rgba(0,0,0,.5); }
+  #chip i { width:.8rem; height:.8rem; border-radius:50%; background:#2BB673; }
+  #rail { position:absolute; left:2.5rem; right:11.5rem; top:2.2rem; display:flex; align-items:center; z-index:3; }
+  .pill { flex:1; position:relative; overflow:hidden; border-radius:999px; background:var(--pill); color:var(--muted); font-size:1rem;
+          font-weight:600; padding:.75rem .9rem; display:flex; justify-content:space-between; align-items:center; gap:.5rem;
+          white-space:nowrap; min-width:0; }
+  .pill .fill { position:absolute; left:0; top:0; bottom:0; width:0; background:var(--screen); }
+  .pill span { position:relative; overflow:hidden; text-overflow:ellipsis; }
+  .pill .tm { font-variant-numeric:tabular-nums; font-weight:500; flex:none; }
+  .pill.now, .pill.done { color:#fff; }
+  .pill .ok { display:inline-block; width:1.15rem; height:1.15rem; margin-right:.5rem; vertical-align:-.2rem; border-radius:50%;
+              background:#fff; position:relative; transform:scale(0); }
+  .pill .ok::after { content:""; position:absolute; left:.37rem; top:.18rem; width:.3rem; height:.6rem; border:solid var(--screen);
+                     border-width:0 .15rem .15rem 0; transform:rotate(45deg); }
+  .link { width:1rem; height:.3rem; background:var(--raised); position:relative; flex:none; }
+  .link i { position:absolute; left:0; top:0; bottom:0; width:0; background:var(--screen); }
+  #clock { position:absolute; right:2.5rem; top:1.6rem; text-align:right; z-index:3; }
+  #clock .v { font-size:3rem; font-weight:650; font-variant-numeric:tabular-nums; line-height:1; }
+  #clock .k { font-size:1.05rem; color:#9AA6AD; margin-top:.4rem; }
+
+  #titleband { position:absolute; left:3rem; top:7.4rem; background:var(--bg); padding:1.4rem 2rem; border-radius:1rem; font-size:3.4rem;
+               font-weight:650; letter-spacing:-.01em; z-index:3; max-width:90rem; }
+
+  #sheet { position:absolute; background:#fff; color:#1F1F1F; border-radius:.8rem; overflow:hidden;
+           font-family:"Segoe UI",Calibri,system-ui,sans-serif; z-index:2; }
+  #sheet .bar { background:var(--sheetbar); color:#fff; padding:.55em .9em; font-weight:600; display:flex; justify-content:space-between; gap:1em; }
+  #sheet .bar span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #sheet .bar span:last-child { font-weight:400; opacity:.85; flex:none; }
+  #sheet table { width:100%; border-collapse:collapse; table-layout:fixed; }
+  #sheet th { background:#F3F3F3; color:#555; font-weight:600; text-align:left; padding:.45em .6em; border:1px solid #D9D9D9; white-space:nowrap; overflow:hidden; }
+  #sheet td { padding:.45em .6em; border:1px solid #E3E3E3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#B0B0B0; }
+  #sheet tr.f td { color:#1F1F1F; }
+  #sheet tr.f.screen td.kind { color:#2E8A12; font-weight:600; } #sheet tr.f.database td.kind { color:#1565A8; font-weight:600; }
+  #sheet td.res { font-weight:700; }
+  #sheet tr.f.screen td.res { color:#2E8A12; } #sheet tr.f.database td.res { color:#1565A8; }
+  #sheet tr.f.fail td.res, #sheet tr.f.blocked td.res { color:var(--fail); }
+  #sheet tr.now.screen td { background:#EEF6EA; } #sheet tr.now.database td { background:#E8F1F9; }
+  #sheet tr.sum td { border-top:2px solid #1F1F1F; font-weight:700; color:#B0B0B0; }
+  #sheet tr.sum.f td { color:#1F1F1F; }
+  #sheet .hint { position:absolute; left:.9em; bottom:.7em; color:#777; font-size:.85em; }
+  #sheet .live, #sheet .shot { position:absolute; left:0; right:0; bottom:0; overflow:hidden; background:#fff; }
+  #sheet .live img { position:absolute; left:0; top:0; transform-origin:0 0; }
+  #sheet .shot img { width:100%; height:100%; object-fit:contain; object-position:top; display:block; }
+  #sheetdim { position:absolute; inset:0; background:var(--bg); pointer-events:none; }
+  #rowring { position:absolute; left:.25em; right:.25em; border-radius:.5em; pointer-events:none; }
+
+  #tcard { position:absolute; left:50%; top:52%; width:46rem; background:#fff; color:#1F1F1F; border-radius:1rem; padding:2rem 2.4rem;
+           font-size:1.3rem; z-index:4; box-shadow:0 2rem 5rem rgba(0,0,0,.45); }
+  #tcard .from { color:#617480; font-size:1.1rem; font-weight:600; margin-bottom:.8rem; }
+  #tcard h3 { font-size:2rem; line-height:1.2; margin-bottom:1rem; }
+  #tcard ol { margin-left:1.6rem; color:#3D4647; line-height:1.5; }
+
+  #toast { position:absolute; left:28rem; top:6.6rem; background:#fff; color:#1F1F1F; border-radius:999px; padding:.7rem 1.4rem .7rem .8rem;
+           font-size:1.25rem; font-weight:600; display:flex; align-items:center; gap:.7rem; z-index:5; box-shadow:0 1rem 3rem rgba(0,0,0,.4); }
+  #toast i { width:1.7rem; height:1.7rem; border-radius:50%; background:var(--screen); position:relative; flex:none; }
+  #toast i::after { content:""; position:absolute; left:.6rem; top:.3rem; width:.45rem; height:.85rem; border:solid #fff; border-width:0 .2rem .2rem 0; transform:rotate(45deg); }
+  #safety { position:absolute; left:2.5rem; bottom:2.4rem; font-size:1.15rem; color:#9AA6AD; display:flex; gap:2rem; z-index:3; }
+  #safety span::before { content:""; display:inline-block; width:.7rem; height:.7rem; border-radius:50%; background:#617480; margin-right:.6rem; vertical-align:.1rem; }
+  #rerun { position:absolute; left:2.5rem; top:6.4rem; font-size:1.5rem; font-weight:650; color:#fff; z-index:4; display:flex; gap:1rem; align-items:center; }
+  #rerun small { font-weight:500; color:#9AA6AD; font-size:1.2rem; }
+  #closing { position:absolute; left:2.5rem; right:16rem; bottom:2.2rem; display:flex; gap:4rem; align-items:baseline; z-index:3; }
+  #closing div { font-size:1.4rem; color:var(--soft); } #closing b { display:block; font-size:2.6rem; color:#fff; font-weight:650; }
+  #closing .tbd b { color:var(--muted); font-weight:500; }
+  #logo { position:absolute; right:2.5rem; bottom:2rem; height:2.8rem; max-width:14rem; object-fit:contain; z-index:3; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="clip">
+    <div id="cam"><img id="foot" alt=""></div>
+    <svg id="veil" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <filter id="feather" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur id="blur" stdDeviation="10"/></filter>
+        <mask id="m" maskUnits="userSpaceOnUse"><rect id="mfull" x="0" y="0" width="4000" height="4000" fill="#fff"/>
+          <rect id="mhole" rx="16" fill="#000" filter="url(#feather)"/></mask>
+      </defs>
+      <rect id="vrect" x="0" y="0" width="4000" height="4000" fill-opacity=".74" mask="url(#m)"/>
+    </svg>
+    <div class="ring" id="ring"></div>
+    <div id="cap"><b id="capn"></b><span id="capt"></span></div>
+    <div id="chip"><i id="chipdot"></i><span id="chipt"></span></div>
+  </div>
+  <div id="rail"></div>
+  <div id="clock"><div class="v" id="clk">0:00</div><div class="k">total time</div></div>
+  <div id="titleband"></div>
+  <div id="sheet">
+    <div class="bar"><span id="sheetname"></span><span id="sheetapp"></span></div>
+    <table id="tbl"></table>
+    <div class="live" id="live"><img id="liveimg" alt=""></div>
+    <div class="shot" id="shot"><img id="shotimg" alt=""></div>
+    <div class="hint" id="hint"></div>
+    <div class="ring" id="rowring"></div>
+    <div id="sheetdim"></div>
+  </div>
+  <div id="tcard"><div class="from" id="cfrom"></div><h3 id="ctitle"></h3><ol id="citems"></ol></div>
+  <div id="toast"><i></i><span id="toastt"></span></div>
+  <div id="safety"></div>
+  <div id="rerun"><span id="reruntext"></span><small id="rerunsub"></small></div>
+  <div id="closing"></div>
+  <img id="logo" alt="">
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const R = 19.2;                                  // px per rem
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const ease = u => { u = clamp(u); return u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; };
+  const back = u => { u = clamp(u); const c1 = 2.2, c3 = c1 + 1; return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2); };
+  const rgba = (hex, a) => { let h = hex.replace("#", ""); if (h.length === 3) h = h.split("").map(c => c + c).join("");
+    const n = parseInt(h, 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
+  let TL, C, pills = [], links = [], rowEls = [], sumEl;
+
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  window.setup = function (tl) {
+    TL = tl; C = tl.colors; const X = tl.texts;
+    const css = document.documentElement.style;
+    [["--bg", C.background], ["--raised", C.raised], ["--pill", C.pill], ["--screen", C.screen], ["--database", C.database],
+     ["--fail", C.fail], ["--text", C.text], ["--muted", C.muted], ["--soft", C.soft], ["--sheetbar", C.sheet_bar]]
+      .forEach(([k, v]) => css.setProperty(k, v));
+    $("vrect").setAttribute("fill", C.background);
+    const [rw, rh] = tl.rec_size; $("foot").style.width = rw + "px"; $("foot").style.height = rh + "px";
+    // pills
+    tl.stages.forEach((s, i) => {
+      if (i) { const l = el("div", "link"); const f = el("i"); l.appendChild(f); $("rail").appendChild(l); links.push(f); }
+      const p = el("div", "pill"); const fill = el("div", "fill"); const a = el("span"); const ok = el("i", "ok");
+      a.appendChild(ok); a.appendChild(document.createTextNode(s.label)); const tm = el("span", "tm");
+      p.append(fill, a, tm); $("rail").appendChild(p); pills.push({ p, fill, ok, tm });
+    });
+    $("titleband").textContent = X.title;
+    $("cfrom").textContent = X.card_from; $("ctitle").textContent = X.card_title;
+    X.card_items.forEach(t => $("citems").appendChild(el("li", null, t)));
+    $("toastt").textContent = X.approval; $("chipt").textContent = X.database_chip;
+    X.safety.forEach(t => $("safety").appendChild(el("span", null, t)));
+    $("reruntext").textContent = X.rerun; $("rerunsub").textContent = X.rerun_sub;
+    X.closing.forEach(c => { const d = el("div", c.measured ? "" : "tbd", c.label); d.appendChild(el("b", null, c.value)); $("closing").appendChild(d); });
+    $("sheetname").textContent = X.sheet_name; $("sheetapp").textContent = X.sheet_app;
+    $("hint").textContent = X.hint_run;
+    // the sheet
+    const t = $("tbl"); const cg = el("colgroup");
+    ["c1", "", "c3", "c4", "c5"].forEach(c => { const col = el("col"); col.className = c; cg.appendChild(col); }); t.appendChild(cg);
+    const hr = el("tr"); X.columns.forEach(c => hr.appendChild(el("th", null, c))); t.appendChild(hr);
+    tl.checks.forEach(c => {
+      const r = el("tr", c.kind); r.append(el("td", null, c.n), el("td", null, c.title), el("td", "kind", X.kind_names[c.kind] || c.kind),
+        el("td", null, c.expected), el("td", "res", X.result_names.pending)); t.appendChild(r); rowEls.push(r); });
+    sumEl = el("tr", "sum"); sumEl.append(el("td"), el("td", null, "Summary"), el("td"), el("td"), el("td")); t.appendChild(sumEl);
+    if (tl.logo_url) $("logo").src = tl.logo_url; else $("logo").style.display = "none";
+    if (tl.excel_region) $("liveimg").style.width = rw + "px", $("liveimg").style.height = rh + "px";
+    if (tl.excel_screenshot_url) $("shotimg").src = tl.excel_screenshot_url;
+    const n = tl.checks.length + 2;
+    // font sizes that let every row fit: beside the clip, and opened up at the end
+    TL.fontRun = Math.min(1.02 * R, (41 * R - 5 * R) / (n * 2.2 + 1.6));
+    TL.fontFin = Math.min(1.75 * R, (36 * R - 2 * R) / (n * 2.2 + 1.6));
+    return document.fonts.ready.then(() => {
+      // opened up at the end, the sheet is only as tall as its rows (never taller than the space it has)
+      const sh = $("sheet"); sh.style.width = 95 * R + "px"; sh.style.fontSize = TL.fontFin + "px";
+      sh.querySelector("col.c4").style.width = "7.5em"; sh.querySelector("col.c5").style.width = "7.5em";
+      TL.finHeight = Math.min(36 * R, sh.querySelector(".bar").offsetHeight + t.offsetHeight + 1.2 * TL.fontFin);
+      if (tl.excel_screenshot_url) TL.finHeight = 36 * R;
+      return true;
+    });
+  };
+
+  function geo(e, x, y, w, h) { e.style.left = x + "px"; e.style.top = y + "px"; e.style.width = w + "px"; e.style.height = h + "px"; }
+
+  async function setImg(img, url) {
+    if (!url || img.dataset.u === url) return;
+    img.src = url; img.dataset.u = url;
+    try { await img.decode(); } catch (e) { /* a missing frame shows the frame before */ }
+  }
+
+  window.render = async function (i) {
+    const f = TL.frames[i], t = f.t, X = TL.texts;
+    const lr = f.lay_run, lf = f.lay_fin;
+    // the clip: full screen for the ticket, then beside the sheet, then it fades as the sheet opens up
+    const cx = lerp(0, 2.5 * R, lr), cy = lerp(0, 9.5 * R, lr), cw = lerp(1920, 60 * R, lr), ch = lerp(1080, 33.75 * R, lr);
+    const clip = $("clip"); geo(clip, cx, cy, cw, ch); clip.style.borderRadius = lerp(0, .8 * R, lr) + "px"; clip.style.opacity = 1 - lf;
+    // the camera follows the spotlight
+    const [vx, vy, vw] = f.view; const k = cw / vw;
+    await setImg($("foot"), f.img);
+    $("cam").style.transform = `scale(${k}) translate(${-vx}px, ${-vy}px)`;
+    // the spotlight: a feathered hole in the dimmed clip, with a ring around it
+    const pad = .5 * R;
+    const hx = (f.hole[0] - vx) * k - pad, hy = (f.hole[1] - vy) * k - pad, hw = f.hole[2] * k + 2 * pad, hh = f.hole[3] * k + 2 * pad;
+    const mh = $("mhole"); mh.setAttribute("x", hx - pad); mh.setAttribute("y", hy - pad); mh.setAttribute("width", hw + 2 * pad); mh.setAttribute("height", hh + 2 * pad);
+    mh.setAttribute("opacity", f.hole_a); $("blur").setAttribute("stdDeviation", 0.6 * R);
+    $("vrect").style.opacity = f.veil;
+    const col = f.spot_kind === "database" ? C.database : C.screen;
+    const pulse = .5 - .5 * Math.cos(2 * Math.PI * t / 2.2);
+    const ring = $("ring"); geo(ring, hx, hy, hw, hh); ring.style.opacity = f.hole_a;
+    ring.style.boxShadow = `0 0 0 ${.25 * R}px ${col}, 0 0 ${lerp(2.4, 4, pulse) * R}px ${lerp(.6, 1.2, pulse) * R}px ${rgba(col, lerp(.55, .22, pulse))}`;
+    // "database open, read only" while the spotlight is on a database check
+    $("chip").style.opacity = X.database_chip ? f.chip_a : 0;
+    $("chipdot").style.opacity = .3 + .7 * (.5 + .5 * Math.cos(2 * Math.PI * t / 1.4));
+    // caption: fades in when it changes, fades out shortly after it ends
+    let cap = f.caption, capA = 0;
+    if (cap) capA = clamp(cap.age / .3);
+    else { for (let j = 1; j <= Math.round(TL.fps * .35) && i - j >= 0; j++) { const g = TL.frames[i - j].caption; if (g) { cap = g; capA = 1 - j / (TL.fps * .35); break; } } }
+    const capEl = $("cap"); capEl.style.opacity = cap ? ease(capA) : 0;
+    capEl.style.fontSize = lerp(1.7, 1.4, lr) * R + "px"; $("capn").style.fontSize = lerp(1.7, 1.4, lr) * R + "px";
+    if (cap) { $("capn").textContent = cap.n; $("capn").style.display = cap.kind === "stage" ? "none" : ""; $("capn").style.background = cap.kind === "database" ? C.database : C.screen; $("capt").textContent = cap.text;
+      capEl.style.transform = `translateY(${(1 - ease(capA)) * .6 * R}px)`; }
+    // stage pills and the total clock
+    f.pills.forEach((s, j) => {
+      const P = pills[j]; P.fill.style.width = s[0] * 100 + "%"; P.tm.textContent = s[2];
+      P.p.className = "pill" + (s[3] ? " " + s[3] : ""); P.ok.style.transform = `scale(${s[3] === "done" ? back(s[4] / .3) : 0})`;
+      if (j < links.length) links[j].style.width = s[1] * 100 + "%";
+    });
+    $("clk").textContent = f.clock;
+    // title, ticket card, approval, safety line, rerun, closing line
+    const tb = $("titleband"); tb.style.opacity = f.a.title; tb.style.transform = `translateY(${(1 - f.a.title) * -R}px)`;
+    const tc = $("tcard"); tc.style.opacity = f.a.card; tc.style.transform = `translate(-50%,-50%) scale(${.96 + .04 * f.a.card})`;
+    const to = $("toast"); to.style.opacity = f.a.toast; to.style.transform = `translateY(${(1 - f.a.toast) * -.6 * R}px)`;
+    $("safety").style.opacity = f.a.safety; $("rerun").style.opacity = f.a.rerun; $("closing").style.opacity = f.a.closing;
+    // the sheet: slides in beside the clip, then opens up to full width
+    const sh = $("sheet");
+    const sx = lerp(64.5 * R, 2.5 * R, lf), sy = 9.5 * R, sw = lerp(33 * R, 95 * R, lf), shh = lerp(41 * R, TL.finHeight, lf);
+    geo(sh, sx, sy, sw, shh); sh.style.opacity = lr; sh.style.transform = `translateX(${(1 - lr) * 3 * R}px)`;
+    sh.style.fontSize = lerp(TL.fontRun, TL.fontFin, lf) + "px";
+    sh.querySelector("col.c4").style.width = lerp(5.4, 7.5, lf) + "em"; sh.querySelector("col.c5").style.width = lerp(5.4, 7.5, lf) + "em";
+    sh.querySelector("col.c1").style.width = "2.2em"; sh.querySelector("col.c3").style.width = "6.2em";
+    f.rows.forEach((r, j) => {
+      const e = rowEls[j], c = TL.checks[j], filled = r[0] !== "pending";
+      e.className = c.kind + (filled ? " f " + r[0] : "") + (r[2] || (filled && r[1] < .35) ? " now" : "");
+      e.lastChild.textContent = X.result_names[r[0]] || r[0];
+    });
+    if (f.summary) { sumEl.className = "sum f"; const s = X.summary; const td = sumEl.children;
+      td[1].textContent = s[0]; td[2].textContent = s[1]; td[3].textContent = s[2]; td[4].textContent = s[3];
+      const bg = lf > 0 ? (X.summary_pass ? "#EEF6EA" : "#FBEAEA") : ""; Array.from(td).forEach(c => c.style.background = bg);
+    } else { sumEl.className = "sum"; }
+    $("hint").style.opacity = 1 - lf;
+    // the real sheet, when the settings point at it: live from the recording, or a screenshot at the end
+    const barH = sh.querySelector(".bar").offsetHeight;
+    const live = $("live"), shot = $("shot");
+    if (TL.excel_region && lf < 1) {
+      live.style.top = barH + "px"; live.style.opacity = 1 - lf; live.style.display = "block";
+      await setImg($("liveimg"), f.img);
+      const [ex, ey, ew, eh] = TL.excel_region; const bw = sw, bh = shh - barH; const kk = Math.min(bw / ew, bh / eh);
+      $("liveimg").style.transform = `translate(${(bw - ew * kk) / 2}px, 0px) scale(${kk}) translate(${-ex}px, ${-ey}px)`;
+    } else live.style.display = "none";
+    if (TL.excel_screenshot_url && lf > 0) { shot.style.display = "block"; shot.style.top = barH + "px"; shot.style.opacity = lf; }
+    else shot.style.display = "none";
+    // the spotlight on the sheet's row; the sheet dims a little while the spotlight is in the clip
+    const rr = $("rowring");
+    if (rowEls.length) {
+      const a = Math.floor(f.row_pos), b = Math.min(rowEls.length - 1, a + 1), u = f.row_pos - a;
+      const ra = rowEls[clamp(a, 0, rowEls.length - 1)], rb = rowEls[b];
+      const top = lerp(ra.offsetTop, rb.offsetTop, u) + barH, hgt = lerp(ra.offsetHeight, rb.offsetHeight, u);
+      rr.style.top = top - 2 + "px"; rr.style.height = hgt + 4 + "px"; rr.style.opacity = TL.excel_region ? 0 : f.sheet_a;
+      const rc = TL.checks[clamp(Math.round(f.row_pos), 0, rowEls.length - 1)].kind === "database" ? C.database : C.screen;
+      rr.style.boxShadow = `0 0 0 ${.2 * R}px ${rc}, 0 0 ${lerp(1.4, 2.4, pulse) * R}px ${.3 * R}px ${rgba(rc, lerp(.5, .2, pulse))}`;
+    }
+    $("sheetdim").style.opacity = .12 * f.hole_a * (1 - lf);
+    return true;
+  };
+})();
+</script>
+</body>
+</html>
