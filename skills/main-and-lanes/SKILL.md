@@ -29,7 +29,10 @@ work). Inside it:
 2. **Write each lane's start prompt** into `<lane>/start.md` using the template below, then add its line
    to `tasks.md`.
 3. **Start the lane:** open a new Claude Code chat (a new tab in Cursor), and paste one line:
-   `Read and follow this: <full path to start.md>`. The lane writes `running` into its `status.txt`. If your Claude Code has background sessions or the
+   `Read and follow this: <full path to start.md>`. Name every session so it can be found again: main
+   opens each lane already named (for example "lane deck"), or the first line typed in a new tab is
+   `/rename <name>`. How to open a named tab: `docs/naming-sessions.md`. Main names itself the same way
+   ("main" plus the job). The lane writes `running` into its `status.txt`. If your Claude Code has background sessions or the
    SendMessage tool, you may use them instead, but the folder stays the record.
 4. **Check in** by reading `report.md` and `questions.md` files, not by asking lanes how it is going.
 5. **One decision at a time to the user.** Collect lane questions, answer the ones you can from what has
